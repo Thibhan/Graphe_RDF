@@ -1,1 +1,6 @@
-rdflib==7.5.0
+spacy
+rdflib
+langdetect
+networkx
+matplotlib
+
