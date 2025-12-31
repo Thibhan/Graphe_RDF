@@ -1,14 +1,11 @@
-# Transform_Text_Bruit.py
-
 import spacy
-from langdetect import detect_langs, LangDetectException  # détection de langue
+from langdetect import detect_langs, LangDetectException
 
 class SelectionModelSpacy:
     """
     Sélectionne et charge automatiquement un modèle spaCy
     en fonction de la langue détectée dans le texte.
     """
-
     def __init__(self, seuil_confiance: float = 0.7, langue_def: str = "fr"):
         self.seuil_confiance = seuil_confiance
         self.langue_def = langue_def
@@ -16,6 +13,8 @@ class SelectionModelSpacy:
             'fr': 'fr_core_news_lg',
             'en': 'en_core_web_lg',
         }
+        # Cache pour éviter de recharger les modèles
+        self._cache_models = {}
 
     def detecter_langue(self, texte: str, top_n: int = 3):
         """
@@ -26,7 +25,6 @@ class SelectionModelSpacy:
             langues_proba = [(lang.lang, lang.prob) for lang in resultats[:top_n]]
             return langues_proba
         except LangDetectException:
-            # fallback sur la langue par défaut
             return [(self.langue_def, 1.0)]
 
     def choisir_modele(self, texte: str, afficher_details: bool = False) -> str:
@@ -35,26 +33,34 @@ class SelectionModelSpacy:
         """
         langues_detectees = self.detecter_langue(texte)
         langue_principale, proba_principale = max(langues_detectees, key=lambda x: x[1])
-
+        
         if afficher_details:
             print(f"Langues détectées : {langues_detectees}")
             print(f"Langue principale : {langue_principale} (p={proba_principale:.2f})")
-
+        
         if langue_principale in self.model_list and proba_principale >= self.seuil_confiance:
             modele = self.model_list[langue_principale]
         else:
-            # fallback : français
             modele = self.model_list.get(self.langue_def, 'fr_core_news_lg')
-
+        
         return modele
 
     def charger_modele(self, texte: str, afficher_details: bool = False):
         """
-        Charge et retourne le pipeline spaCy adapté au texte.
+        Charge et retourne le pipeline spaCy adapté au texte (avec cache).
         """
         modele = self.choisir_modele(texte, afficher_details=afficher_details)
-        nlp = spacy.load(modele)
-        return nlp
+        
+        # Utiliser le cache si le modèle est déjà chargé
+        if modele not in self._cache_models:
+            if afficher_details:
+                print(f"Chargement du modèle {modele}...")
+            self._cache_models[modele] = spacy.load(modele)
+        else:
+            if afficher_details:
+                print(f"Modèle {modele} déjà en cache")
+        
+        return self._cache_models[modele]
 
 
 def annoter_texte(texte: str):
