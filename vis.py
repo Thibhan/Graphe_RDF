@@ -2,19 +2,21 @@ from graphviz import Digraph
 from rdflib import URIRef, Literal
 from rdflib.namespace import RDF
 
-
 EX_BASE = "http://projetextract.org/"
+SCHEMA_BASE = "http://schema.org/"
 
 
-def visualiser_rdf_graphviz(g, output_file="graph_rdf"):
+def visualiser_rdf_graphviz(g, output_file="graph_rdf", out_format="svg", dpi=400):
     """
-    - Nœuds ressources : ex:Alice, ex:City, ...
-    - Littéraux : Alice, Karim, ...
-    - Prédicats : ex:livesIn, ex:hasName, rdf:type
-    - Bloc Namespaces en bas de l'image (comme RDF Grapher)
+    out_format: "svg" (recommandé), "pdf", ou "png"
+    dpi: utilisé seulement si out_format == "png"
     """
     dot = Digraph(comment="RDF Graph")
     dot.attr("graph", rankdir="LR")
+
+    if out_format.lower() == "png":
+        dot.attr("graph", dpi=str(dpi))
+
     dot.attr("node", fontname="Helvetica")
     dot.attr("edge", fontname="Helvetica")
 
@@ -29,52 +31,34 @@ def visualiser_rdf_graphviz(g, output_file="graph_rdf"):
         s_id = get_node_id(s)
         o_id = get_node_id(o)
 
-    
         if isinstance(s, URIRef):
-            s_label = _to_curie(str(s))
-            dot.node(s_id, s_label, shape="ellipse", color="blue")
+            dot.node(s_id, _to_curie(str(s)), shape="ellipse", color="blue")
         else:
             dot.node(s_id, str(s), shape="ellipse")
 
-  
         if isinstance(o, URIRef):
-            o_label = _to_curie(str(o))
-            dot.node(o_id, o_label, shape="ellipse", color="blue")
+            dot.node(o_id, _to_curie(str(o)), shape="ellipse", color="blue")
         elif isinstance(o, Literal):
             dot.node(o_id, str(o), shape="box")
         else:
-            dot.node(o_id, str(o))
+            dot.node(o_id, str(o), shape="ellipse")
 
-    
-        if p == RDF.type:
-            edge_label = "rdf:type"
-        else:
-            edge_label = _to_curie(str(p))
+        edge_label = "rdf:type" if p == RDF.type else _to_curie(str(p))
         dot.edge(s_id, o_id, label=edge_label)
 
-    ns_text = "Namespaces:\\nex: http://projetextract.org/"
-    dot.node(
-        "namespaces_info",
-        ns_text,
-        shape="plaintext",
-        fontsize="10"
-    )
-    dot.attr("graph")             
-    dot.body.append("{ rank=bottom; namespaces_info;}")
+    ns_text = "Namespaces:\\nex: http://projetextract.org/\\nschema: http://schema.org/"
+    dot.node("namespaces_info", ns_text, shape="plaintext", fontsize="10")
+    dot.body.append("{ rank=sink; namespaces_info; }")
 
-    dot.render(output_file, format="png", cleanup=True)
-    print(f"Graphviz exporté dans {output_file}.png")
+    dot.render(output_file, format=out_format, cleanup=True)
+    print(f"Graphviz exporté dans {output_file}.{out_format}")
 
 
 def _to_curie(uri: str) -> str:
-    """
-    Transforme http://projetextract.org/Alice -> ex:Alice
-    Pour les autres vocabulaires, garde seulement le fragment final.
-    """
     if uri.startswith(EX_BASE):
-        local = uri[len(EX_BASE):]
-        return f"ex:{local}"
-
+        return f"ex:{uri[len(EX_BASE):]}"
+    if uri.startswith(SCHEMA_BASE):
+        return f"schema:{uri[len(SCHEMA_BASE):]}"
     if "#" in uri:
         return uri.split("#")[-1]
     if "/" in uri:

@@ -1,6 +1,9 @@
 spacy
+spacy-lefff
 rdflib
 langdetect
 networkx
 matplotlib
-
+requests
+graphviz
+scikit-learn

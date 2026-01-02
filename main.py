@@ -1,278 +1,338 @@
-from rdflib import Graph, Namespace, Literal, URIRef
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any, Dict, Tuple
+
+from rdflib import Graph, Literal, Namespace
 from rdflib.namespace import RDF, RDFS
+
 from Transform_Text_Bruit import annoter_texte
 from Rdf import extraire_triplets_complets
 from vis import visualiser_rdf_graphviz
-
 
 EX = Namespace("http://projetextract.org/")
 SCHEMA = Namespace("http://schema.org/")
 
 
 def nettoyer_nom(nom: str) -> str:
-    """Nettoie un nom pour créer une URI valide."""
-    return nom.strip().replace(" ", "_").replace("'", "").replace("-", "_")
+    s = (nom or "").strip()
+
+    # apostrophes typographiques + classiques
+    s = s.replace("’", "").replace("'", "")
+
+    # espaces / tirets -> underscore
+    s = s.replace(" ", "_").replace("-", "_")
+
+    # enlever accents
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+
+    # garder [A-Za-z0-9_]
+    s = re.sub(r"[^A-Za-z0-9_]", "_", s)
+    s = re.sub(r"_+", "_", s).strip("_")
+
+    return s if s else "Inconnu"
 
 
-def construire_graphe_rdf(triplets_extraits):
+def nettoyer_texte_pour_spacy(texte: str) -> str:
+    t = texte.replace("\r\n", "\n")
+    t = t.replace("\n\n", " ")
+    t = t.replace("\n", " ")
+    t = " ".join(t.split())
+    return t
+
+
+def meilleur_texte_mention(token_or_text) -> str:
+    """Token spaCy -> texte d'entité si possible (sinon token.text)."""
+    if isinstance(token_or_text, str):
+        return token_or_text.strip()
+
+    tok = token_or_text
+    try:
+        doc = tok.doc
+        for ent in doc.ents:
+            if ent.start <= tok.i < ent.end:
+                return ent.text.strip()
+    except Exception:
+        pass
+
+    return str(tok.text).strip()
+
+
+def resoudre_alias_personne(mention: str, person_uris: Dict[str, Any]) -> str:
+    """Si 'Carlos' et qu'il existe une seule PERSON qui commence par 'Carlos ' -> remap."""
+    m = mention.strip()
+    if m in person_uris:
+        return m
+
+    candidats = [full for full in person_uris.keys() if full.lower().startswith(m.lower() + " ")]
+    uniques = list(dict.fromkeys(candidats))
+    if len(uniques) == 1:
+        return uniques[0]
+    return m
+
+
+def lemma_pref(tok) -> str:
+    ctx = getattr(tok._, "ctx_lemma", None)
+    if ctx:
+        return str(ctx).strip()
+    return str(tok.lemma_).strip()
+
+
+def normaliser_predicat(verbe_tok, objet_text: str, lieu_uris: Dict[str, Any]) -> str:
     """
-    Construit un graphe RDF à partir des triplets extraits par spaCy.
-    Version améliorée avec normalisation et rôles multiples.
+    Normalisation centralisée des prédicats (pour affichage + RDF).
     """
+    verbe = lemma_pref(verbe_tok)
+
+    # Heuristique anti-"vit" => "voir" (cas ambigu): si objet est un lieu => "vivre"
+    if verbe_tok.text.lower() == "vit" and objet_text in lieu_uris:
+        verbe = "vivre"
+
+    # Normalisation des formes conjuguées les plus pénibles pour le RDF
+    if verbe_tok.text.lower() == "présente":
+        verbe = "présenter"
+
+    return verbe
+
+
+def get_or_create_ressource(
+    g: Graph,
+    texte: str,
+    person_uris: Dict[str, Any],
+    lieu_uris: Dict[str, Any],
+    org_uris: Dict[str, Any],
+    concept_uris: Dict[str, Any],
+    schema_type=None,
+):
+    if texte in person_uris:
+        return person_uris[texte]
+    if texte in lieu_uris:
+        return lieu_uris[texte]
+    if texte in org_uris:
+        return org_uris[texte]
+
+    if texte not in concept_uris:
+        uri = EX[nettoyer_nom(texte)]
+        concept_uris[texte] = uri
+
+        if schema_type is None:
+            schema_type = SCHEMA.Thing
+
+        g.add((uri, RDF.type, schema_type))
+        g.add((uri, SCHEMA.name, Literal(texte)))
+
+    return concept_uris[texte]
+
+
+def construire_graphe_rdf(triplets_extraits: Dict[str, Any]) -> Graph:
     g = Graph()
     g.bind("ex", EX)
     g.bind("schema", SCHEMA)
     g.bind("rdfs", RDFS)
-    
-    # Dictionnaires pour stocker les URIs
-    person_uris = {}
-    lieu_uris = {}
-    org_uris = {}
-    
-    # Récupérer la normalisation des personnes
+
+    person_uris: Dict[str, Any] = {}
+    lieu_uris: Dict[str, Any] = {}
+    org_uris: Dict[str, Any] = {}
+    concept_uris: Dict[str, Any] = {}
+
     normalisation = triplets_extraits.get("normalisation_personnes", {})
     entites = triplets_extraits["entites_typees"]
     roles = triplets_extraits["roles"]
-    
-    # 1. Ajouter les personnes avec leurs rôles et nationalités
-    if "PERSON" in entites or "PER" in entites:
-        personnes = entites.get("PERSON", []) + entites.get("PER", [])
-        personnes_vues = set()  # Pour éviter les doublons après normalisation
-        
-        for nom in set(personnes):
-            nom_propre = nom.strip()
-            
-            # Utiliser le nom normalisé si disponible
-            nom_final = normalisation.get(nom_propre, nom_propre)
-            
-            # Éviter de créer plusieurs fois la même entité normalisée
-            if nom_final in personnes_vues:
-                # Juste créer le mapping pour les variantes
-                if nom_propre != nom_final:
-                    person_uris[nom_propre] = person_uris[nom_final]
-                continue
-            
-            personnes_vues.add(nom_final)
-            uri = EX[nettoyer_nom(nom_final)]
-            
-            # Mapper toutes les variantes vers la même URI
-            person_uris[nom_propre] = uri
-            if nom_final != nom_propre:
-                person_uris[nom_final] = uri
-            
-            g.add((uri, RDF.type, SCHEMA.Person))
-            g.add((uri, SCHEMA.name, Literal(nom_final)))
-            
-            # Ajouter TOUS les rôles (roles est maintenant un dict de listes)
-            roles_liste = roles.get(nom_final, []) + roles.get(nom_propre, [])
-            for role in roles_liste:
-                if role.startswith("nationalité:"):
-                    # Extraire la nationalité
-                    nat = role.split(":", 1)[1]
-                    g.add((uri, EX.nationality, Literal(nat)))
-                else:
-                    g.add((uri, SCHEMA.jobTitle, Literal(role)))
-    
-    # 2. Ajouter les lieux
-    if "LOC" in entites or "GPE" in entites:
-        lieux = entites.get("LOC", []) + entites.get("GPE", [])
-        for nom in set(lieux):
-            nom_propre = nom.strip()
-            uri = EX[nettoyer_nom(nom_propre)]
-            lieu_uris[nom_propre] = uri
-            
-            g.add((uri, RDF.type, SCHEMA.Place))
-            g.add((uri, SCHEMA.name, Literal(nom_propre)))
-    
-    # 3. Ajouter les organisations
-    if "ORG" in entites:
-        for nom_org in set(entites["ORG"]):
-            nom_propre = nom_org.strip()
-            uri = EX[nettoyer_nom(nom_propre)]
-            org_uris[nom_propre] = uri
-            
-            g.add((uri, RDF.type, SCHEMA.Organization))
-            g.add((uri, SCHEMA.name, Literal(nom_propre)))
-    
-    # 4. Ajouter les relations personne -> lieu (basées sur l'analyse contextuelle)
+
+    # 1) Personnes
+    personnes = entites.get("PERSON", []) + entites.get("PER", [])
+    personnes_vues = set()
+
+    for nom in set(personnes):
+        nom_propre = nom.strip()
+        nom_final = normalisation.get(nom_propre, nom_propre)
+
+        if nom_final in personnes_vues:
+            # alias (ex: prénom -> nom complet)
+            if nom_propre != nom_final and nom_final in person_uris:
+                person_uris[nom_propre] = person_uris[nom_final]
+            continue
+
+        personnes_vues.add(nom_final)
+
+        uri = EX[nettoyer_nom(nom_final)]
+        person_uris[nom_propre] = uri
+        person_uris[nom_final] = uri
+
+        g.add((uri, RDF.type, SCHEMA.Person))
+        g.add((uri, SCHEMA.name, Literal(nom_final)))
+
+        roles_liste = roles.get(nom_final, []) + roles.get(nom_propre, [])
+        for role in roles_liste:
+            if role.startswith("nationalité:"):
+                nat = role.split(":", 1)[1]
+                g.add((uri, EX.nationalite, Literal(nat)))
+            else:
+                g.add((uri, SCHEMA.jobTitle, Literal(role)))
+
+    # 2) Lieux
+    lieux = entites.get("LOC", []) + entites.get("GPE", [])
+    for nom in set(lieux):
+        nom_propre = nom.strip()
+        uri = EX[nettoyer_nom(nom_propre)]
+        lieu_uris[nom_propre] = uri
+        g.add((uri, RDF.type, SCHEMA.Place))
+        g.add((uri, SCHEMA.name, Literal(nom_propre)))
+
+    # 3) Organisations
+    for nom_org in set(entites.get("ORG", [])):
+        nom_propre = nom_org.strip()
+        uri = EX[nettoyer_nom(nom_propre)]
+        org_uris[nom_propre] = uri
+        g.add((uri, RDF.type, SCHEMA.Organization))
+        g.add((uri, SCHEMA.name, Literal(nom_propre)))
+
+    # 4) Personne -> lieu (co-occurrence)
     localisations = triplets_extraits["localisations"]
-    for personne, lieux in localisations.items():
-        # Récupérer l'URI de la personne (avec normalisation)
-        pers_uri = person_uris.get(personne)
+    for personne, lieux_list in localisations.items():
+        pers = normalisation.get(personne, personne)
+        pers_uri = person_uris.get(pers) or person_uris.get(personne)
+
         if not pers_uri:
-            # Essayer avec la version normalisée
-            nom_norm = normalisation.get(personne, personne)
-            pers_uri = person_uris.get(nom_norm)
-        
-        if pers_uri:
-            for lieu in lieux:
-                if lieu in lieu_uris:
-                    lieu_uri = lieu_uris[lieu]
-                    g.add((pers_uri, EX.associatedWith, lieu_uri))
-    
-    # 5. Ajouter les relations SVO (Sujet-Verbe-Objet)
-    relations_svo = triplets_extraits["relations_svo"]
-    for sujet_tok, verbe_tok, objet_tok in relations_svo:
-        sujet_text = sujet_tok.text.strip()
-        objet_text = objet_tok.text.strip()
-        verbe = verbe_tok.lemma_
-        
-        # Chercher les URIs correspondantes (personnes, lieux ou organisations)
-        sujet_uri = (person_uris.get(sujet_text) or 
-                     lieu_uris.get(sujet_text) or 
-                     org_uris.get(sujet_text))
-        
-        objet_uri = (person_uris.get(objet_text) or 
-                     lieu_uris.get(objet_text) or 
-                     org_uris.get(objet_text))
-        
-        if sujet_uri and objet_uri:
-            # Créer une propriété basée sur le verbe
-            predicat_uri = EX[nettoyer_nom(verbe)]
-            g.add((sujet_uri, predicat_uri, objet_uri))
-            
-            # Ajouter un label pour le prédicat
-            g.add((predicat_uri, RDFS.label, Literal(verbe)))
-    
-    # 6. Ajouter les événements temporels si disponibles
-    dates_evenements = triplets_extraits.get("dates_evenements", [])
-    for i, (date, contexte) in enumerate(dates_evenements):
-        event_uri = EX[f"Event_{i+1}"]
-        g.add((event_uri, RDF.type, SCHEMA.Event))
-        g.add((event_uri, SCHEMA.startDate, Literal(date)))
-        g.add((event_uri, SCHEMA.description, Literal(contexte[:200])))  # Limiter la longueur
-    
+            pers_uri = get_or_create_ressource(
+                g,
+                pers,
+                person_uris,
+                lieu_uris,
+                org_uris,
+                concept_uris,
+                schema_type=SCHEMA.Person,
+            )
+
+        for lieu in lieux_list:
+            lieu_uri = lieu_uris.get(lieu)
+            if not lieu_uri:
+                lieu_uri = get_or_create_ressource(
+                    g,
+                    lieu,
+                    person_uris,
+                    lieu_uris,
+                    org_uris,
+                    concept_uris,
+                    schema_type=SCHEMA.Place,
+                )
+            g.add((pers_uri, EX.associeA, lieu_uri))
+
+    # 5) Relations SVO
+    pronoms_a_ignorer = {"il", "elle", "ils", "elles", "qui", "que", "dont", "où"}
+
+    for sujet_tok, verbe_tok, objet_tok in triplets_extraits["relations_svo"]:
+        sujet_text_raw = meilleur_texte_mention(sujet_tok)
+        objet_text_raw = meilleur_texte_mention(objet_tok)
+
+        sujet_text = normalisation.get(sujet_text_raw, sujet_text_raw)
+        objet_text = normalisation.get(objet_text_raw, objet_text_raw)
+
+        if sujet_text.lower() in pronoms_a_ignorer:
+            continue
+        if objet_text.lower() in pronoms_a_ignorer:
+            continue
+
+        sujet_text = resoudre_alias_personne(sujet_text, person_uris)
+        objet_text = resoudre_alias_personne(objet_text, person_uris)
+
+        verbe = normaliser_predicat(verbe_tok, objet_text, lieu_uris)
+        verbe_uri = EX[nettoyer_nom(verbe)]
+
+        sujet_uri = get_or_create_ressource(
+            g,
+            sujet_text,
+            person_uris,
+            lieu_uris,
+            org_uris,
+            concept_uris,
+            schema_type=SCHEMA.Thing,
+        )
+        objet_uri = get_or_create_ressource(
+            g,
+            objet_text,
+            person_uris,
+            lieu_uris,
+            org_uris,
+            concept_uris,
+            schema_type=SCHEMA.Thing,
+        )
+
+        g.add((sujet_uri, verbe_uri, objet_uri))
+
+        # label lisible du prédicat
+        g.add((verbe_uri, RDFS.label, Literal(verbe)))
+
+        # mapping standard Schema.org (bonus)
+        if verbe == "travailler" and objet_text in org_uris:
+            g.add((sujet_uri, SCHEMA.worksFor, objet_uri))
+
     return g
-
-
-def afficher_statistiques(triplets):
-    """
-    Affiche des statistiques sur les triplets extraits.
-    """
-    print("\n" + "="*60)
-    print("STATISTIQUES D'EXTRACTION")
-    print("="*60)
-    
-    # Relations SVO
-    nb_svo = len(triplets["relations_svo"])
-    print(f"\n✓ Relations SVO extraites: {nb_svo}")
-    
-    # Rôles
-    nb_roles = sum(len(r) for r in triplets["roles"].values())
-    print(f"✓ Rôles/professions extraits: {nb_roles}")
-    
-    # Localisations
-    nb_loc = sum(len(lieux) for lieux in triplets["localisations"].values())
-    print(f"✓ Relations géographiques: {nb_loc}")
-    
-    # Normalisation
-    nb_norm = len(triplets.get("normalisation_personnes", {}))
-    print(f"✓ Entités normalisées: {nb_norm}")
-    
-    # Entités par type
-    print(f"\n✓ Entités par type:")
-    for type_ent, liste in triplets["entites_typees"].items():
-        print(f"  - {type_ent}: {len(set(liste))} uniques")
 
 
 if __name__ == "__main__":
     texte = """
-    La semaine dernière à Bruxelles, le ministre français Jean-Claude Dupont a rencontré
-    sa homologue allemande Angela Hoffmann ainsi que le diplomate marocain Youssef El-Fassi
-    lors d'une conférence sur le climat. Pendant ce temps, à Tokyo, la scientifique
-    japonaise Yuki Tanaka présentait ses recherches sur l'intelligence artificielle devant
-    un public composé notamment du chercheur américain Robert Williams et de la professeure
-    chinoise Li Wei, venue spécialement de Shanghai pour l'occasion.
-    
-    Le lendemain, Jean-Claude s'est envolé pour New York où il devait retrouver son ancien
-    collègue Carlos Mendoza, maintenant établi à Buenos Aires mais de passage aux États-Unis.
-    Ensemble, ils ont visité les bureaux de l'ONU et rencontré l'ambassadrice indienne
-    Priya Sharma ainsi que le représentant nigérian Chukwuma Okonkwo.
-    
-    Angela, de son côté, est retournée à Berlin avant de partir pour Stockholm où l'attendait
-    son ami d'enfance Lars Eriksson. Ils ont ensuite pris le train pour Copenhague afin
-    d'assister au mariage de leur ancienne camarade d'université, la designer danoise
-    Sophie Nielsen, qui épousait le musicien brésilien Paulo Santos, récemment installé
-    à Rio de Janeiro.
-    """
-    
-    print("="*60)
+    À Marseille, la chercheuse franco-algérienne Nadia Khelifi rejoint l’équipe “Data & IA” d’Airbus Helicopters, après un passage chez l’INRIA.
+Le même jour, elle rencontre Paul Durieux, directeur de programme, qui travaille à Airbus depuis 2018 et coordonne un partenariat avec l’Université Paris-Saclay.
+Paul Durieux vit à Aix-en-Provence, mais il se rend souvent à Paris pour des réunions où Nadia Khelifi présente un prototype de détection de fraude à la Banque de France.
+Pendant la visite, Nadia discute avec Lamine Diallo, ingénieur sénégalais chez Capgemini, qui conseille l’équipe sur Kafka et Spark.
+À Lyon, Sophie Martin signe un accord avec Orange, puis elle annonce que l’entreprise finance un laboratoire commun à Grenoble.
+Plus tard, Paul Durieux écrit à Nadia Khelifi et lui demande d’appeler Karim Benali, car ce dernier connaît bien les contraintes de sécurité de Microsoft France.
+Karim Benali quitte Bordeaux en train, arrive à Paris en soirée et rencontre Sophie Martin près de la gare, où ils planifient une démonstration publique.
+Le lendemain, Nadia Khelifi visite le musée d’Orsay avec Paul Durieux, puis elle rejoint Lamine Diallo à Nantes pour tester l’API sur des données réelles.
+Enfin, l’équipe publie un rapport interne, et Airbus déclare que le projet sera étendu à Toulouse si les résultats confirment les hypothèses.
+    """.strip()
+
+    texte = nettoyer_texte_pour_spacy(texte)
+
+    print("=" * 60)
     print("EXTRACTION DE TRIPLETS RDF DEPUIS TEXTE NATUREL")
-    print("="*60)
-    
-    print("\n[1/4] Annotation du texte avec spaCy...")
-    doc = annoter_texte(texte)
-    print(f"      ✓ {len(doc)} tokens analysés")
-    print(f"      ✓ {len(list(doc.sents))} phrases détectées")
-    print(f"      ✓ {len(doc.ents)} entités nommées trouvées")
-    
-    print("\n[2/4] Extraction des triplets...")
+    print("=" * 60)
+
+    print("\n[1/5] Annotation du texte avec spaCy...")
+    doc = annoter_texte(texte, patterns_path="patterns.jsonl")
+
+    # Debug ctx_lemma (tu peux enlever après)
+    print("\n--- DEBUG ctx_lemma ---")
+    for t in doc:
+        if t.text.lower() in ("vit", "présente", "presentе", "présenter"):
+            print("DBG", t.text, "| spacy=", t.lemma_, "| ctx=", getattr(t._, "ctx_lemma", None), "| pos=", t.pos_)
+
+    print(f" ✓ {len(doc)} tokens analysés")
+    print(f" ✓ {len(list(doc.sents))} phrases détectées")
+    print(f" ✓ {len(doc.ents)} entités nommées trouvées")
+
+    print("\n--- ENTITÉS spaCy ---")
+    for ent in doc.ents:
+        print(f" • {ent.text} -> {ent.label_}")
+
+    print("\n[2/5] Extraction des triplets...")
     triplets = extraire_triplets_complets(doc)
-    
-    # Afficher les détails de l'extraction
-    print("\n--- Relations Sujet-Verbe-Objet ---")
-    if triplets["relations_svo"]:
-        for s, v, o in triplets["relations_svo"][:10]:  # Limiter à 10 pour la lisibilité
-            print(f"  • {s.text} --[{v.lemma_}]--> {o.text}")
-        if len(triplets["relations_svo"]) > 10:
-            print(f"  ... et {len(triplets['relations_svo']) - 10} autres")
+
+    print("\n[3/5] Relations Sujet-Verbe-Objet (SVO) ---")
+    if not triplets["relations_svo"]:
+        print(" (aucune relation SVO)")
     else:
-        print("  (aucune relation SVO détectée)")
-    
-    print("\n--- Rôles et Professions ---")
-    if triplets["roles"]:
-        for personne, roles_liste in triplets["roles"].items():
-            print(f"  • {personne}: {', '.join(roles_liste)}")
-    else:
-        print("  (aucun rôle détecté)")
-    
-    print("\n--- Relations Géographiques ---")
-    if triplets["localisations"]:
-        for personne, lieux in triplets["localisations"].items():
-            print(f"  • {personne} → {', '.join(lieux)}")
-    else:
-        print("  (aucune relation géographique détectée)")
-    
-    print("\n--- Normalisation des Entités ---")
-    if triplets.get("normalisation_personnes"):
-        for court, long in triplets["normalisation_personnes"].items():
-            print(f"  • '{court}' → '{long}'")
-    else:
-        print("  (aucune normalisation nécessaire)")
-    
-    # Afficher les statistiques
-    afficher_statistiques(triplets)
-    
-    print("\n[3/4] Construction du graphe RDF...")
+        # set des lieux (pour la règle vit + lieu => vivre)
+        lieux_set = set(triplets["entites_typees"].get("LOC", []) + triplets["entites_typees"].get("GPE", []))
+        # faux dictionnaire "lieu_uris" juste pour reutiliser normaliser_predicat
+        lieu_uris_fake = {l: True for l in lieux_set}
+
+        for s, v, o in triplets["relations_svo"]:
+            subj_txt = meilleur_texte_mention(s)
+            obj_txt = meilleur_texte_mention(o)
+            vlemma = normaliser_predicat(v, obj_txt, lieu_uris_fake)
+            print(f" • {subj_txt} --[{vlemma}]--> {obj_txt}")
+
+    print("\n[4/5] Construction du graphe RDF...")
     g = construire_graphe_rdf(triplets)
-    print(f"      ✓ {len(g)} triplets RDF générés")
-    
-    print("\n[4/4] Sauvegarde et visualisation...")
-    
-    # Afficher un aperçu du graphe Turtle
-    print("\n--- Aperçu du graphe (format Turtle) ---")
-    turtle_output = g.serialize(format="turtle")
-    lines = turtle_output.split('\n')
-    preview_lines = [l for l in lines if l.strip() and not l.strip().startswith('@')][:20]
-    print('\n'.join(preview_lines))
-    if len(preview_lines) == 20:
-        print("...")
-    
-    # Sauvegarde
+    print(f" ✓ {len(g)} triplets RDF générés")
+
+    print("\n[5/5] Sauvegarde et visualisation...")
     g.serialize("graph_ameliore.ttl", format="turtle")
-    print(f"\n      ✓ Graphe sauvegardé dans 'graph_ameliore.ttl'")
-    
-    # Visualisation
-    try:
-        visualiser_rdf_graphviz(g, output_file="graph_rdf_ameliore")
-        print(f"      ✓ Visualisation générée: 'graph_rdf_ameliore.pdf'")
-    except Exception as e:
-        print(f"      ⚠ Erreur lors de la visualisation: {e}")
-    
-    print("\n" + "="*60)
-    print("EXTRACTION TERMINÉE AVEC SUCCÈS!")
-    print("="*60)
-    print(f"\nFichiers générés:")
-    print(f"  • graph_ameliore.ttl (graphe RDF)")
-    print(f"  • graph_rdf_ameliore.pdf (visualisation)")
-    print()
+    print(" ✓ Graphe sauvegardé dans 'graph_ameliore.ttl'")
+
+    visualiser_rdf_graphviz(g, output_file="graph_rdf_ameliore", out_format="svg")
+    print(" ✓ Visualisation générée: 'graph_rdf_ameliore.svg'")
