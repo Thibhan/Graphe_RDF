@@ -1,0 +1,114 @@
+@prefix ex:     <http://projetextract.org/> .
+@prefix schema: <http://schema.org/> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+
+### Pays / villes
+
+ex:France a schema:Country ;
+    schema:name "France" .
+
+ex:Lyon a schema:Place ;
+    schema:name "Lyon" .
+
+ex:Toulouse a schema:Place ;
+    schema:name "Toulouse" .
+
+ex:Nice a schema:Place ;
+    schema:name "Nice" .
+
+### Organisations / partenariats / programmes
+
+ex:Commission_europeenne a schema:Organization ;
+    schema:name "Commission européenne" .
+
+ex:Partenariat_CCAM a schema:Thing ;
+    schema:name "partenariat CCAM" .
+
+ex:France_2030 a schema:Thing ;
+    schema:name "France 2030" .
+
+ex:Programmes_Horizon_Europe a schema:Thing ;
+    schema:name "programmes Horizon Europe" .
+
+ex:Industriels_IA_embarquee a schema:Organization ;
+    schema:name "industriels européens spécialisés dans l’IA embarquée" .
+
+### Projets / services / concepts
+
+ex:Strategie_vehicules_automatise_et_connectes a schema:Thing ;
+    schema:name "stratégie pour les véhicules automatisés et connectés" .
+
+ex:Appels_a_projets a schema:Thing ;
+    schema:name "appels à projets" .
+
+ex:Demonstrateurs_navettes_autonomes a schema:Thing ;
+    schema:name "démonstrateurs de navettes autonomes" .
+
+ex:Villes_pilotes a schema:Thing ;
+    schema:name "villes pilotes" .
+
+ex:Corridors_5G_transfrontaliers a schema:Thing ;
+    schema:name "corridors 5G transfrontaliers" .
+
+ex:Services_mobilite_partagee a schema:Service ;
+    schema:name "services de mobilité partagée" .
+
+ex:Services_logistique_urbaine a schema:Service ;
+    schema:name "services de logistique urbaine" .
+
+ex:Vehicules_sans_conducteur a schema:Product ;
+    schema:name "véhicules sans conducteur" .
+
+### Propriétés (verbes)
+
+ex:renforcer a rdf:Property ;
+    rdfs:label "renforcer"@fr .
+
+ex:lancer a rdf:Property ;
+    rdfs:label "lancer"@fr .
+
+ex:deployer a rdf:Property ;
+    rdfs:label "déployer"@fr .
+
+ex:cofinancer a rdf:Property ;
+    rdfs:label "cofinancer"@fr .
+
+ex:tester a rdf:Property ;
+    rdfs:label "tester"@fr .
+
+ex:partenariat_avec a rdf:Property ;
+    rdfs:label "en partenariat avec"@fr .
+
+### Relations phrase 1
+
+# La France a renforcé sa stratégie...
+ex:France ex:renforcer ex:Strategie_vehicules_automatise_et_connectes .
+
+# ...en lançant des appels à projets financés par France 2030
+ex:France ex:lancer ex:Appels_a_projets .
+ex:France_2030 ex:cofinancer ex:Appels_a_projets .
+
+### Relations phrase 2
+
+# Déploiement de démonstrateurs dans des villes pilotes
+ex:Demonstrateurs_navettes_autonomes ex:deployer ex:Villes_pilotes .
+ex:Villes_pilotes schema:containsPlace ex:Lyon , ex:Toulouse , ex:Nice .
+
+# Partenariat avec des industriels spécialisés IA embarquée
+ex:Demonstrateurs_navettes_autonomes ex:partenariat_avec ex:Industriels_IA_embarquee .
+
+### Relations phrase 3
+
+# La Commission européenne cofinance des corridors 5G
+ex:Commission_europeenne ex:cofinancer ex:Corridors_5G_transfrontaliers .
+ex:Partenariat_CCAM ex:cofinancer ex:Corridors_5G_transfrontaliers .
+ex:Programmes_Horizon_Europe ex:cofinancer ex:Corridors_5G_transfrontaliers .
+
+# Corridors 5G pour tester des services
+ex:Corridors_5G_transfrontaliers ex:tester ex:Services_mobilite_partagee .
+ex:Corridors_5G_transfrontaliers ex:tester ex:Services_logistique_urbaine .
+
+# Services basés sur des véhicules sans conducteur
+ex:Services_mobilite_partagee schema:usesVehicle ex:Vehicules_sans_conducteur .
+ex:Services_logistique_urbaine schema:usesVehicle ex:Vehicules_sans_conducteur .
