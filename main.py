@@ -258,8 +258,9 @@ def construire_graphe_rdf_generique(triplets_extraits, doc):
 
 if __name__ == "__main__":
     texte = """
-    Depuis 2021, le service de gériatrie du CHU de Bordeaux suit régulièrement des patients âgés atteints d’insuffisance cardiaque avancée. Le Dr Dupont coordonne une équipe pluridisciplinaire composée de cardiologues, d’infirmiers d’éducation thérapeutique, de kinésithérapeutes et d’une psychologue. L’équipe travaille en étroite collaboration avec les médecins généralistes de la région et les infirmiers libéraux pour adapter les traitements et organiser le retour à domicile. Lorsqu’un patient présente une décompensation aiguë, le service l’hospitalise en unité de soins intensifs et initie rapidement une perfusion de diurétiques et d’inotropes. Les cardiologues analysent ensuite les résultats des examens biologiques et d’imagerie, ajustent finement les médicaments et expliquent aux patients ainsi qu’à leurs proches les mesures à suivre pour prévenir les rechutes. Grâce à cette prise en charge coordonnée et à un programme structuré d’éducation thérapeutique, l’hôpital réduit significativement le nombre de réhospitalisations précoces et améliore la qualité de vie des patients fragiles. Selon le dernier audit interne, le service a aussi diminué la durée moyenne de séjour et augmenté l’adhésion des patients aux traitements prescrits.
-    """.strip()
+Sir Winston Leonard Spencer Churchill est un homme d'État britannique, officier militaire et écrivain qui fut Premier ministre du Royaume-Uni de 1940 à 1945.
+
+""".strip()
 
     log("=== [1/3] Nettoyage texte ===")
     texte = nettoyer_texte_pour_spacy(texte)
