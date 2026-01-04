@@ -258,8 +258,9 @@ def construire_graphe_rdf_generique(triplets_extraits, doc):
 
 if __name__ == "__main__":
     texte = """
-Sir Winston Leonard Spencer Churchill est un homme d'État britannique, officier militaire et écrivain qui fut Premier ministre du Royaume-Uni de 1940 à 1945.
-
+La docteure Marie Dupont, cardiologue française, travaille à l'hôpital de Lyon depuis 2020. 
+Elle collabore avec le professeur Jean Martin, chercheur au CNRS, sur un projet innovant. 
+En 2024, Marie Dupont a reçu le Prix Nobel de médecine à Stockholm.
 """.strip()
 
     log("=== [1/3] Nettoyage texte ===")
@@ -268,8 +269,14 @@ Sir Winston Leonard Spencer Churchill est un homme d'État britannique, officier
 
     log("=== [2/3] Annotation du texte ===")
     doc = annoter_texte(texte, patterns_path="patterns.jsonl")
+
     log(f"Doc annoté : {len(doc)} tokens | {len(list(doc.sents))} phrases | {len(doc.ents)} entités")
     log(f"Entités : {[(e.text, e.label_) for e in doc.ents]}")
+
+    # AJOUTEZ CES LIGNES ICI :
+    log("=== DEBUG : Arbre syntaxique complet ===")
+    for tok in doc:
+        log(f"{tok.i} | {tok.text:15s} | POS={tok.pos_:6s} | DEP={tok.dep_:12s} | HEAD={tok.head.i}({tok.head.text})")
 
     log("=== [3/3] Extraction des triplets ===")
     triplets = extraire_triplets_complets(doc)
