@@ -401,13 +401,10 @@ if __name__ == "__main__":
         if t.text.lower() in ("vit", "présente", "presentе", "présenter"):
             print("DBG", t.text, "| spacy=", t.lemma_, "| ctx=", getattr(t._, "ctx_lemma", None), "| pos=", t.pos_)
 
-    print(f" ✓ {len(doc)} tokens analysés")
-    print(f" ✓ {len(list(doc.sents))} phrases détectées")
-    print(f" ✓ {len(doc.ents)} entités nommées trouvées")
 
     print("\n--- ENTITÉS spaCy ---")
     for ent in doc.ents:
-        print(f" • {ent.text} -> {ent.label_}")
+        print(f" {ent.text} -> {ent.label_}")
 
     print("\n[2/5] Extraction des triplets...")
     triplets = extraire_triplets_complets(doc)
@@ -422,15 +419,15 @@ if __name__ == "__main__":
             subj_txt = meilleur_texte_mention(s)
             obj_txt = meilleur_texte_mention(o)
             vlemma = normaliser_predicat(v, obj_txt, lieu_uris_fake)
-            print(f" • {subj_txt} --[{vlemma}]--> {obj_txt}")
+            print(f" {subj_txt} --[{vlemma}]--> {obj_txt}")
 
     print("\n[4/5] Construction du graphe RDF...")
     g = construire_graphe_rdf(triplets)
-    print(f" ✓ {len(g)} triplets RDF générés")
+    print(f" {len(g)} triplets RDF générés")
 
     print("\n[5/5] Sauvegarde et visualisation...")
     g.serialize("graph_ameliore.ttl", format="turtle")
-    print(" ✓ Graphe sauvegardé dans 'graph_ameliore.ttl'")
+    print(" Graphe sauvegardé dans 'graph_ameliore.ttl'")
 
     visualiser_rdf_graphviz(g, output_file="graph_rdf_ameliore", out_format="svg")
-    print(" ✓ Visualisation générée: 'graph_rdf_ameliore.svg'")
+    print(" Visualisation générée: 'graph_rdf_ameliore.svg'")
