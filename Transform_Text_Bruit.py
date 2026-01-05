@@ -36,8 +36,7 @@ class SelectionModelSpacy:
         langue_principale, proba_principale = max(langues_detectees, key=lambda x: x[1])
 
         if afficher_details:
-            print(f"Langues détectées : {langues_detectees}")
-            print(f"Langue principale : {langue_principale} (p={proba_principale:.2f})")
+            pass
 
         if langue_principale in self.model_list and proba_principale >= self.seuil_confiance:
             return self.model_list[langue_principale]
@@ -69,19 +68,12 @@ class SelectionModelSpacy:
         modele = self.choisir_modele(texte, afficher_details=afficher_details)
 
         if modele not in self._cache_models:
-            if afficher_details:
-                print(f"Chargement du modèle {modele}...")
-
             nlp = spacy.load(modele)
             nlp = self._ajouter_entity_ruler(nlp, patterns_path=patterns_path)
-
-            if afficher_details:
-                print("Pipes:", nlp.pipe_names)
-
             self._cache_models[modele] = nlp
         else:
             if afficher_details:
-                print(f"Modèle {modele} déjà en cache")
+                pass
 
         return self._cache_models[modele]
 
@@ -91,8 +83,6 @@ class SelectionModelSpacy:
         """
         name = "fr_dep_news_trf"
         if name not in self._cache_trf:
-            if afficher_details:
-                print(f"Chargement du modèle {name} (transformer)...")
             self._cache_trf[name] = spacy.load(name)
         return self._cache_trf[name]
 
@@ -122,7 +112,4 @@ if __name__ == "__main__":
     texte_court = "Karim Benali vit à Bordeaux."
     doc = annoter_texte(texte_court)
 
-    print("\n--- DEBUG LEMMES (vit) ---")
-    for t in doc:
-        if t.text.lower() == "vit":
-            print("TEXT:", t.text, "| SPACY:", t.lemma_, "| CTX:", getattr(t._, "ctx_lemma", None))
+    # debug outputs removed
