@@ -51,7 +51,6 @@ def visualiser_rdf_graphviz(g, output_file="graph_rdf", out_format="svg", dpi=40
     dot.body.append("{ rank=sink; namespaces_info; }")
 
     dot.render(output_file, format=out_format, cleanup=True)
-    print(f"Graphviz exporté dans {output_file}.{out_format}")
 
 
 def _to_curie(uri: str) -> str:
